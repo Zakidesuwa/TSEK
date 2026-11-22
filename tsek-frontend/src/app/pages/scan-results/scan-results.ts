@@ -48,6 +48,7 @@ export class ScanResults implements OnInit, OnDestroy {
 
   // Source selector modal state
   showScanSourceModal = false;
+  private statusSub: Subscription | null = null;
   isAddingPage = false;
 
   isLoading = false;
@@ -184,6 +185,16 @@ export class ScanResults implements OnInit, OnDestroy {
     this.fetchExams();
     const files = this.scanService.getPendingFiles();
 
+    this.statusSub = this.scanService.scanStatusMessage.subscribe((msg) => {
+      if (this.isLoading && msg) {
+        this.uploadProgressLabel = msg;
+        if (msg.includes('retrying') || msg.includes('Switching') || msg.includes('backup') || msg.includes('demand')) {
+          this.scanPhases[this.scanCurrentPhaseIndex].desc = msg;
+        }
+        this.cdr.detectChanges();
+      }
+    });
+
     if (files.length === 0) {
       this.router.navigate(['/dashboard']);
       return;
@@ -262,8 +273,13 @@ export class ScanResults implements OnInit, OnDestroy {
 
         if (event.type === HttpEventType.UploadProgress) {
           const total = event.total || 1;
-          this.uploadProgress = Math.min(99, Math.round((event.loaded / total) * 100));
-          this.uploadProgressLabel = `Uploading pages... ${this.uploadProgress}%`;
+          const pct = Math.min(99, Math.round((event.loaded / total) * 100));
+          this.uploadProgress = pct;
+          if (pct >= 99) {
+            this.uploadProgressLabel = this.scanService.scanStatusMessage.value || 'Analyzing answer sheet with AI Vision...';
+          } else {
+            this.uploadProgressLabel = `Uploading pages... ${pct}%`;
+          }
         }
 
         if (event.type === HttpEventType.Response) {
@@ -286,8 +302,10 @@ export class ScanResults implements OnInit, OnDestroy {
       error: (err) => {
         this.stopScanTimer();
         this.isLoading = false;
-        const backendMessage = err?.error?.error || err?.error?.message || err?.message || 'Failed to process image.';
-        this.error = `Backend Error: ${backendMessage}`;
+        const backendMessage = err?.error?.message || (err?.status === 503
+          ? 'AI scanning service is currently unavailable due to high demand. Please try again in a few moments.'
+          : (err?.error?.error || err?.message || 'Failed to process image.'));
+        this.error = backendMessage;
         this.scanUploadSub = null;
         console.error('Scan Error:', err);
         this.cdr.detectChanges();
@@ -300,6 +318,7 @@ export class ScanResults implements OnInit, OnDestroy {
       this.scanUploadSub.unsubscribe();
       this.scanUploadSub = null;
     }
+    this.scanService.clearGlobalScanState();
     this.stopScanTimer();
     this.isLoading = false;
     this.isStaging = true;
@@ -660,6 +679,10 @@ export class ScanResults implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    if (this.statusSub) {
+      this.statusSub.unsubscribe();
+      this.statusSub = null;
+    }
     if (this.scanUploadSub) {
       this.scanUploadSub.unsubscribe();
       this.scanUploadSub = null;

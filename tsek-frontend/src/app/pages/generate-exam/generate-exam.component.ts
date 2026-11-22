@@ -295,6 +295,16 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
       this.cdr.detectChanges();
     }));
 
+    this.scanSub.add(this.scanService.scanStatusMessage.subscribe(msg => {
+      if (this.isScanningMasterKey && msg) {
+        this.modalMessage = msg;
+        if (msg.includes('retrying') || msg.includes('Switching') || msg.includes('backup') || msg.includes('demand')) {
+          this.scanPhases[this.scanCurrentPhaseIndex].desc = msg;
+        }
+        this.cdr.detectChanges();
+      }
+    }));
+
     this.scanSub.add(this.scanService.scanReady.subscribe(val => {
       this.scanReady = val;
       if (val) {

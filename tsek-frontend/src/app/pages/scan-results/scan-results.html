@@ -152,6 +152,13 @@
           <strong>{{ uploadProgress }}%</strong> {{ uploadProgressLabel }}
         </div>
 
+        @if (scanService.isRetryingOrFallback | async) {
+          <div class="retry-feedback-badge">
+            <span class="material-icons-outlined pulse-spin">sync</span>
+            <span>{{ uploadProgressLabel }}</span>
+          </div>
+        }
+
         <div class="staging-actions" style="margin-top: 12px;">
           <button class="btn-outline" (click)="cancelScanning()" type="button">
             <span class="material-icons-outlined btn-icon">close</span>

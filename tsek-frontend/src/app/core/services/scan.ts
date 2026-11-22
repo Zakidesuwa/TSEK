@@ -1,8 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpEvent, HttpEventType } from '@angular/common/http';
-import { Observable, BehaviorSubject, Subject, from } from 'rxjs';
-import { filter } from 'rxjs/operators';
-import { map, switchMap } from 'rxjs/operators';
+import { Observable, BehaviorSubject, Subject, from, of, interval, Subscription } from 'rxjs';
+import { filter, map, switchMap, catchError, finalize, tap } from 'rxjs/operators';
 
 import { environment } from '../../../environments/environment';
 
@@ -16,6 +15,12 @@ export class ScanService {
   
   // Store files temporarily when selected from the dashboard
   private pendingScanFiles: File[] = [];
+
+  // Dynamic telemetry and loading feedback state
+  public scanStatusMessage = new BehaviorSubject<string>('Preparing images...');
+  public scanActiveModel = new BehaviorSubject<string>('gemini-4-hydrogen');
+  public isRetryingOrFallback = new BehaviorSubject<boolean>(false);
+  public lastScanTelemetry = new BehaviorSubject<any>(null);
 
   // Global scan state
   public isScanningMasterKey = new BehaviorSubject<boolean>(false);
@@ -52,6 +57,7 @@ export class ScanService {
     this.parsedScanAnswers.next(null);
     this.parsedScanResult.next(null);
     this.scanError.next(null);
+    this.scanStatusMessage.next('Analyzing master key with AI Vision...');
 
     this.scanImages(files).subscribe({
       next: (res) => {
@@ -68,7 +74,10 @@ export class ScanService {
       },
       error: (err) => {
         this.isScanningMasterKey.next(false);
-        this.scanError.next(err?.error?.error || err?.error?.message || err?.message || 'Failed to process image.');
+        const userFriendlyMessage = err?.error?.message || (err?.status === 503
+          ? 'AI scanning service is currently unavailable due to high demand. Please try again in a few moments.'
+          : (err?.error?.error || err?.message || 'Failed to process image.'));
+        this.scanError.next(userFriendlyMessage);
       }
     });
   }
@@ -81,6 +90,8 @@ export class ScanService {
     this.scanError.next(null);
     this.showGlobalWidget.next(false);
     this.examConfigCache = null;
+    this.isRetryingOrFallback.next(false);
+    this.scanStatusMessage.next('Preparing images...');
   }
 
   setPendingFiles(files: File[]) {
@@ -117,17 +128,76 @@ export class ScanService {
     );
   }
 
-  scanImagesWithProgress(files: File[]): Observable<HttpEvent<any>> {
+  scanImagesWithProgress(files: File[], customSessionId?: string): Observable<HttpEvent<any>> {
+    const sessionId = customSessionId || ('scan-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9));
+    let pollSubscription: Subscription | null = null;
+
+    const stopPolling = () => {
+      if (pollSubscription) {
+        pollSubscription.unsubscribe();
+        pollSubscription = null;
+      }
+    };
+
+    const startPolling = () => {
+      if (pollSubscription) return;
+      pollSubscription = interval(800).pipe(
+        switchMap(() => this.http.get<any>(`${environment.apiUrl}/api/scan/status/${sessionId}`).pipe(
+          catchError(() => of(null))
+        ))
+      ).subscribe((status) => {
+        if (status && status.message && status.status !== 'idle') {
+          this.scanStatusMessage.next(status.message);
+          if (status.model) {
+            this.scanActiveModel.next(status.model);
+          }
+          const isRetryOrFb = status.status === 'retrying' || status.status === 'retry_backoff' || status.status === 'fallback' || (status.retryCount > 0);
+          this.isRetryingOrFallback.next(isRetryOrFb);
+        }
+      });
+    };
+
+    this.scanStatusMessage.next('Preparing images...');
+    this.scanActiveModel.next('gemini-4-hydrogen');
+    this.isRetryingOrFallback.next(false);
+
     return from(this.prepareFilesForUpload(files)).pipe(
       switchMap((preparedFiles) => {
         const formData = new FormData();
+        formData.append('scanSessionId', sessionId);
         for (const file of preparedFiles) {
           formData.append('images', file);
         }
+
+        startPolling();
+
         return this.http.post<any>(`${environment.apiUrl}/api/scan`, formData, {
           observe: 'events',
           reportProgress: true
         });
+      }),
+      tap({
+        next: (event: HttpEvent<any>) => {
+          if (event.type === HttpEventType.Response) {
+            stopPolling();
+            this.isRetryingOrFallback.next(false);
+            if (event.body?.telemetry) {
+              this.lastScanTelemetry.next(event.body.telemetry);
+              console.log(
+                `[Gemini Telemetry] Succeeded model: '${event.body.telemetry.model}' ` +
+                `with ${event.body.telemetry.retries} model retry(ies) (${event.body.telemetry.totalRetries} chain retries) ` +
+                `in ${event.body.telemetry.durationMs}ms`
+              );
+            }
+          }
+        },
+        error: () => {
+          stopPolling();
+          this.isRetryingOrFallback.next(false);
+        }
+      }),
+      finalize(() => {
+        stopPolling();
       })
     );
   }

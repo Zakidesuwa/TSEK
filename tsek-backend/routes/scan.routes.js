@@ -35,6 +35,7 @@ const handleUpload = (req, res, next) => {
 };
 
 // All scan routes require authentication
+router.get('/status/:sessionId', authMiddleware, scanController.getScanSessionStatus);
 router.post('/', authMiddleware, handleUpload, scanController.scanImage);
 router.post('/grade', authMiddleware, scanController.gradeExam);
 router.post('/grade/override', authMiddleware, scanController.saveOverride);

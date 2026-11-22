@@ -910,6 +910,13 @@
                 <div class="scanner-progress-bar"></div>
               </div>
 
+              @if (scanService.isRetryingOrFallback | async) {
+                <div class="retry-feedback-badge">
+                  <span class="material-icons-outlined pulse-spin">sync</span>
+                  <span>{{ modalMessage }}</span>
+                </div>
+              }
+
               <!-- Step Indicators -->
               <div class="scanner-steps-row">
                 @for (p of scanPhases; track p.title; let idx = $index) {

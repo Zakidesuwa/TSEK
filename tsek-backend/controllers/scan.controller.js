@@ -1,10 +1,13 @@
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 const crypto = require('crypto');
+const geminiService = require('../services/gemini.service');
 
 const pendingScanStore = new Map();
 const examConfigCache = new Map();
+const activeScanSessions = new Map();
 const SCAN_CACHE_TTL_MS = 15 * 60 * 1000;
 const EXAM_CACHE_TTL_MS = 5 * 60 * 1000;
+const SESSION_TTL_MS = 15 * 60 * 1000;
 
 function cleanupExpiredEntries(store) {
   const now = Date.now();
@@ -18,6 +21,7 @@ function cleanupExpiredEntries(store) {
 const cacheCleanupTimer = setInterval(() => {
   cleanupExpiredEntries(pendingScanStore);
   cleanupExpiredEntries(examConfigCache);
+  cleanupExpiredEntries(activeScanSessions);
 }, 60 * 1000);
 
 if (typeof cacheCleanupTimer.unref === 'function') {
@@ -128,6 +132,8 @@ async function getExamMetadata(examId) {
 
 exports.scanImage = async (req, res) => {
   const startedAt = Date.now();
+  const scanSessionId = req.body.scanSessionId || req.headers['x-scan-session-id'] || crypto.randomUUID();
+
   try {
     // Support both single file (legacy) and multiple files
     const files = req.files || (req.file ? [req.file] : []);
@@ -135,13 +141,14 @@ exports.scanImage = async (req, res) => {
       return res.status(400).json({ message: 'No image(s) provided for scanning' });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ message: 'GEMINI_API_KEY is not configured on the server' });
-    }
-
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: "gemini-flash-latest" });
+    activeScanSessions.set(scanSessionId, {
+      status: 'analyzing',
+      message: 'Analyzing answer sheet with AI Vision...',
+      model: 'gemini-4-hydrogen',
+      retryCount: 0,
+      totalRetries: 0,
+      expiresAt: Date.now() + SESSION_TTL_MS
+    });
 
     // Build image parts for all pages
     const encodedPages = files.map(file => ({
@@ -257,37 +264,27 @@ Return the result STRICTLY as a valid, stringified JSON object using the followi
 Do not include any markdown code blocks (like \`\`\`json) or any conversational text. Return ONLY the raw JSON object.`;
 
     let responseText;
+    let geminiResult;
     const geminiTimeoutMs = Number(process.env.GEMINI_TIMEOUT_MS || 45000);
-    try {
-      const result = await withTimeout(
-        model.generateContent([prompt, ...imageParts]),
-        geminiTimeoutMs,
-        'Gemini scan request'
-      );
-      responseText = result.response.text();
-    } catch (apiError) {
-      // If we hit a rate limit (429) or 503, fallback to the second API key
-      if (apiError.status === 503 || apiError.status === 429 || (apiError.message && (apiError.message.includes('503') || apiError.message.includes('429') || apiError.message.includes('quota')))) {
-        console.log("Primary API key failed or quota exceeded. Attempting fallback to GEMINI_API_KEY_2...");
-        
-        const fallbackKey = process.env.GEMINI_API_KEY_2;
-        if (!fallbackKey) {
-          console.error("No GEMINI_API_KEY_2 found in .env. Cannot fallback.");
-          throw apiError;
-        }
 
-        const fallbackGenAI = new GoogleGenerativeAI(fallbackKey);
-        const fallbackModel = fallbackGenAI.getGenerativeModel({ model: "gemini-flash-latest" });
-        const fallbackResult = await withTimeout(
-          fallbackModel.generateContent([prompt, ...imageParts]),
-          geminiTimeoutMs,
-          'Gemini fallback scan request'
-        );
-        responseText = fallbackResult.response.text();
-      } else {
-        throw apiError; // Throw other errors normally
+    geminiResult = await geminiService.generateContentWithFallback({
+      prompt,
+      imageParts,
+      timeoutMs: geminiTimeoutMs,
+      onProgress: (progress) => {
+        activeScanSessions.set(scanSessionId, {
+          status: progress.type,
+          message: progress.message,
+          model: progress.model,
+          retryCount: progress.attempt || 0,
+          totalRetries: progress.totalRetries || 0,
+          expiresAt: Date.now() + SESSION_TTL_MS
+        });
       }
-    }
+    });
+
+    responseText = geminiResult.text;
+    activeScanSessions.delete(scanSessionId);
 
     // Clean up potential markdown formatting if Gemini disobeys
     responseText = responseText.replace(/```json/gi, '').replace(/```/g, '').trim();
@@ -311,22 +308,74 @@ Do not include any markdown code blocks (like \`\`\`json) or any conversational 
       createdAt: new Date().toISOString()
     });
 
-    console.log(`[scan] completed in ${Date.now() - startedAt}ms for ${files.length} page(s)`);
+    console.log(`[scan] completed in ${Date.now() - startedAt}ms for ${files.length} page(s) using ${geminiResult.model}`);
 
     res.status(200).json({
       message: 'Scanning complete',
       rawText: parsedJson,
       pageCount: files.length,
-      scanId
+      scanId,
+      telemetry: {
+        model: geminiResult.model,
+        retries: geminiResult.retries,
+        totalRetries: geminiResult.totalRetries,
+        durationMs: geminiResult.durationMs
+      }
     });
 
   } catch (error) {
+    activeScanSessions.delete(scanSessionId);
     console.error('Error during Gemini scanning:', error);
+
+    // If all models in the fallback chain failed:
+    if (error.isChainExhausted || error.status === 503) {
+      return res.status(503).json({
+        message: 'AI scanning service is currently unavailable due to high demand. Please try again in a few moments.',
+        error: 'AI service unavailable'
+      });
+    }
+
+    // Permanent client errors (400, 401)
+    if (error.status === 400 || error.status === 401) {
+      return res.status(error.status).json({
+        message: error.message || 'Client authentication or request error.',
+        error: error.message
+      });
+    }
+
     res.status(500).json({
-      message: error.message || String(error),
+      message: 'Failed to process answer sheet. Please try again.',
       error: error.message || String(error)
     });
   }
+};
+
+exports.getScanSessionStatus = async (req, res) => {
+  const { sessionId } = req.params;
+  if (!sessionId) {
+    return res.status(400).json({ message: 'Session ID is required' });
+  }
+
+  const session = activeScanSessions.get(sessionId);
+  if (!session || session.expiresAt <= Date.now()) {
+    return res.status(200).json({
+      sessionId,
+      status: 'idle',
+      message: 'Ready',
+      model: 'gemini-4-hydrogen',
+      retryCount: 0,
+      totalRetries: 0
+    });
+  }
+
+  return res.status(200).json({
+    sessionId,
+    status: session.status,
+    message: session.message,
+    model: session.model,
+    retryCount: session.retryCount || 0,
+    totalRetries: session.totalRetries || 0
+  });
 };
 
 exports.gradeExam = async (req, res) => {
