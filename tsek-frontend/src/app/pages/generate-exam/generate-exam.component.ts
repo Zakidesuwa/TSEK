@@ -1547,17 +1547,7 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
   }
 
   importJsonKey(event: any) {
-    if (!this.validateForm()) {
-      const errorMessages = Object.values(this.formErrors).filter(err => err);
-      this.modalTitle = 'Validation Error';
-      this.modalMessage = 'Please configure your exam details (Title, Class, etc.) first.\n\n' + errorMessages.join('\n');
-      this.modalType = 'error';
-      this.showModal = true;
-      event.target.value = '';
-      return;
-    }
-
-    const file = event.target.files[0];
+    const file = event.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
@@ -1565,33 +1555,74 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
       try {
         const rawData = JSON.parse(e.target.result);
         const data = rawData.answer_key || rawData.answerKey || rawData;
-        
-        for (const section of this.sections) {
-           if (data[section.key]) {
-              const keys = Object.keys(data[section.key]);
-              if (keys.length > 0) {
-                 section.enabled = true;
-                 section.selected = keys.length;
-              } else {
-                 section.enabled = false;
-              }
-           } else {
-              section.enabled = false;
-           }
+
+        // Auto-fill exam metadata if included in the JSON payload
+        if ((!this.examTitle || !this.examTitle.trim()) && (rawData.examTitle || rawData.title)) {
+          this.examTitle = String(rawData.examTitle || rawData.title).trim();
+        }
+        if (rawData.paperSize) this.paperSize = rawData.paperSize;
+        if (rawData.examDate) this.examDate = rawData.examDate;
+        if (rawData.numberOfChoices) this.numberOfChoices = Number(rawData.numberOfChoices);
+        if ((!this.selectedClassIds || this.selectedClassIds.length === 0) && this.classes.length > 0) {
+          this.selectedClassIds = [this.classes[0].id];
         }
 
-        this.proceedToAnswerKey();
+        // Auto-configure sections & item counts strictly from JSON keys
+        let enabledAny = false;
+        for (const section of this.sections) {
+          const secData = data[section.key];
+          if (secData && typeof secData === 'object') {
+            const keys = Object.keys(secData);
+            if (keys.length > 0) {
+              section.enabled = true;
+              section.selected = keys.length;
+              if (section.key === 'enumeration') {
+                section.groups = [{ size: keys.length, strictOrder: false }];
+              }
+              enabledAny = true;
+            } else {
+              section.enabled = false;
+            }
+          } else {
+            section.enabled = false;
+          }
+        }
+
+        if (!enabledAny) {
+          throw new Error('No recognizable answer sections found in JSON.');
+        }
+
+        // Auto-detect 5 choices if 'E' appears in MC answers
+        if (data.multipleChoice && typeof data.multipleChoice === 'object') {
+          const hasE = Object.values(data.multipleChoice).some(v => {
+            const arr = Array.isArray(v) ? v : String(v || '').split(',');
+            return arr.some(x => String(x).toUpperCase().trim() === 'E');
+          });
+          if (hasE && Number(this.numberOfChoices) < 5) {
+            this.numberOfChoices = 5;
+          }
+        }
+
+        // Build answerTabs & pre-populate answers directly (no validation error gate)
+        this.usedMasterKey = true;
+        this.buildAnswerTabsFromSections();
         this.populateAnswersFromJSON(data);
-        
-        this.modalTitle = 'Success!';
-        this.modalMessage = 'Answer key imported successfully.';
+
+        // Send user to customization screen to review detected metadata, weights & imported values
+        this.formErrors = {};
+        this.currentStep = 'configure';
+        this.autoSaveDraft(true);
+
+        const totalItems = this.enabledSections.reduce((sum, s) => sum + s.selected, 0);
+        this.modalTitle = 'JSON Key Imported!';
+        this.modalMessage = `Detected ${this.enabledSections.length} section${this.enabledSections.length === 1 ? '' : 's'} (${totalItems} items). Review your exam details, point weights, and imported values below before proceeding.`;
         this.modalType = 'success';
         this.showGeneratePdf = false;
         this.showModal = true;
         this.cdr.detectChanges();
       } catch (err) {
-        this.modalTitle = 'Error';
-        this.modalMessage = 'Invalid JSON file format.';
+        this.modalTitle = 'Import Error';
+        this.modalMessage = 'Invalid JSON file format or missing answer key sections.';
         this.modalType = 'error';
         this.showGeneratePdf = false;
         this.showModal = true;
@@ -1600,6 +1631,62 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
       event.target.value = '';
     };
     reader.readAsText(file);
+  }
+
+  private buildAnswerTabsFromSections(): void {
+    this.answerTabs = this.sections
+      .filter(s => s.enabled)
+      .map(s => ({
+        key: s.key as QuestionType,
+        label: s.pointName,
+        icon: this.tabIconMap[s.key] || 'quiz',
+        itemCount: s.selected,
+        pointsPerItem: this.savedPoints[s.key] ?? s.defaultPoints,
+        options: this.getOptionsForKey(s.key)
+      }));
+
+    this.answers = {};
+    this.textAnswers = {};
+    for (const tab of this.answerTabs) {
+      this.answers[tab.key] = {};
+      this.textAnswers[tab.key] = {};
+      for (let i = 1; i <= tab.itemCount; i++) {
+        this.answers[tab.key][i] = new Set<string>();
+        this.textAnswers[tab.key][i] = '';
+      }
+    }
+    this.activeAnswerTab = this.answerTabs[0]?.key ?? 'multipleChoice';
+  }
+
+  getScannedSectionPreview(sectionKey: string): Array<{ itemNumber: number; value: string; isBlank: boolean }> {
+    const section = this.sections.find(s => s.key === sectionKey);
+    if (!section || !section.enabled) return [];
+
+    // Compute global starting item number matching printed sheet order
+    let startItem = 1;
+    const order = ['multipleChoice', 'identification', 'enumeration', 'trueOrFalse'];
+    for (const key of order) {
+      if (key === sectionKey) break;
+      const s = this.sections.find(sec => sec.key === key);
+      if (s && s.enabled) startItem += s.selected;
+    }
+
+    const items: Array<{ itemNumber: number; value: string; isBlank: boolean }> = [];
+    for (let i = 1; i <= section.selected; i++) {
+      let displayVal = '';
+      if (sectionKey === 'identification' || sectionKey === 'enumeration') {
+        displayVal = (this.textAnswers?.[sectionKey]?.[i] || '').trim();
+      } else {
+        const setVals = this.answers?.[sectionKey]?.[i];
+        displayVal = setVals ? Array.from(setVals).join(', ') : '';
+      }
+      items.push({
+        itemNumber: startItem + i - 1,
+        value: displayVal || 'BLANK',
+        isBlank: !displayVal
+      });
+    }
+    return items;
   }
 
   populateAnswersFromJSON(jsonAnswers: any) {
@@ -1756,16 +1843,13 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
   }
 
   openMasterKeySourceModal() {
-    if (!this.validateForm()) {
-      const errorMessages = Object.values(this.formErrors).filter(err => err);
-      this.modalTitle = 'Validation Error';
-      this.modalMessage = 'Please configure your exam details (Title, Class, etc.) first.\n\n' + errorMessages.join('\n');
-      this.modalType = 'error';
-      this.showModal = true;
-      return;
-    }
     this.showScanSourceModal = true;
     this.cdr.detectChanges();
+  }
+
+  chooseJsonImport(jsonInput: HTMLInputElement) {
+    this.closeScanSourceModal();
+    jsonInput.click();
   }
 
   closeScanSourceModal() {
@@ -1967,27 +2051,7 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
       this.autoconfigureFromMasterKey(scanResult || answers);
 
       // 2. Build answerTabs and pre-populate all scanned answers immediately (without triggering validation errors)
-      this.answerTabs = this.sections
-        .filter(s => s.enabled)
-        .map(s => ({
-          key: s.key as QuestionType,
-          label: s.pointName,
-          icon: this.tabIconMap[s.key] || 'quiz',
-          itemCount: s.selected,
-          pointsPerItem: this.savedPoints[s.key] ?? s.defaultPoints,
-          options: this.getOptionsForKey(s.key)
-        }));
-
-      this.answers = {};
-      this.textAnswers = {};
-      for (const tab of this.answerTabs) {
-        this.answers[tab.key] = {};
-        this.textAnswers[tab.key] = {};
-        for (let i = 1; i <= tab.itemCount; i++) {
-          this.answers[tab.key][i] = new Set<string>();
-          this.textAnswers[tab.key][i] = '';
-        }
-      }
+      this.buildAnswerTabsFromSections();
 
       const populatedCount = this.populateAnswersFromMasterKey(answers, false);
       this.scanService.clearGlobalScanState();
@@ -1995,31 +2059,18 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
       const totalItems = this.enabledSections.reduce((sum, s) => sum + s.selected, 0);
       const sectionCount = this.enabledSections.length;
 
-      // If initiated from the initial chooser screen (or missing title/classes),
-      // land on the streamlined Master Key confirmation view so user can confirm title, classes, and point weights first.
-      const cameFromChooser = this.scanInitiatedFromChooser || this.currentStep === 'choose';
+      // Always land on the customization screen so the user can see and edit the scanned
+      // exam title, classes, point weights, and preview all scanned answer values before finalizing.
       this.scanInitiatedFromChooser = false;
-
-      if (cameFromChooser || !this.validateForm()) {
-        this.formErrors = {};
-        this.currentStep = 'configure';
-        this.autoSaveDraft(true);
-        this.modalTitle = 'Master Key Scanned!';
-        const titleLabel = this.examTitle ? `"${this.examTitle}"` : 'your exam';
-        this.modalMessage = `Detected ${titleLabel} with ${sectionCount} section${sectionCount === 1 ? '' : 's'} (${totalItems} items) and pre-filled ${populatedCount} answer${populatedCount === 1 ? '' : 's'}. Confirm your exam details and point weights below, then click "Review Populated Answer Key".`;
-        this.modalType = 'success';
-        this.showGeneratePdf = false;
-        this.showModal = true;
-      } else {
-        this.activeAnswerTab = this.answerTabs[0]?.key ?? 'multipleChoice';
-        this.currentStep = 'answerKey';
-        this.autoSaveDraft(true);
-        this.modalTitle = 'Scan Complete';
-        this.modalMessage = `Master Key imported (${populatedCount} answers populated). Please review the answers below.`;
-        this.modalType = 'success';
-        this.showGeneratePdf = false;
-        this.showModal = true;
-      }
+      this.formErrors = {};
+      this.currentStep = 'configure';
+      this.autoSaveDraft(true);
+      this.modalTitle = 'Master Key Scanned!';
+      const titleLabel = this.examTitle ? `"${this.examTitle}"` : 'your exam';
+      this.modalMessage = `Detected ${titleLabel} with ${sectionCount} section${sectionCount === 1 ? '' : 's'} (${totalItems} items) and pre-filled ${populatedCount} answer${populatedCount === 1 ? '' : 's'}. Review and customize the scanned details below before finalizing.`;
+      this.modalType = 'success';
+      this.showGeneratePdf = false;
+      this.showModal = true;
 
       this.cdr.detectChanges();
     }

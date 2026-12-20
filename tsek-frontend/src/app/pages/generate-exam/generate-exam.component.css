@@ -3088,3 +3088,93 @@
     padding: 22px;
   }
 }
+
+
+/* Scanned Master Key Values Preview & JSON Icon */
+.json-circle {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.scanned-values-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.scanned-preview-section {
+  background: #f1f8f0;
+  border: 1px solid #d0e7ce;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.scanned-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.scanned-preview-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #1b5e20;
+}
+
+.scanned-preview-title .material-icons-outlined {
+  font-size: 17px;
+  color: #2e7d32;
+}
+
+.scanned-preview-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: #2e7d32;
+  background: #e1f2de;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.scanned-preview-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.scanned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #ffffff;
+  border: 1px solid #c8e2c4;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+  color: #1e331c;
+}
+
+.scanned-chip .chip-num {
+  font-weight: 700;
+  color: #4a6741;
+}
+
+.scanned-chip .chip-val {
+  font-weight: 600;
+}
+
+.scanned-chip.blank {
+  background: #fff8e6;
+  border-color: #f3d28f;
+  color: #9a6300;
+}
+
+.scanned-chip.blank .chip-num {
+  color: #9a6300;
+}

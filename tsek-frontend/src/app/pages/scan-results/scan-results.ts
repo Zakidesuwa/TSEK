@@ -187,6 +187,9 @@ export class ScanResults implements OnInit, OnDestroy {
 
     this.statusSub = this.scanService.scanStatusMessage.subscribe((msg) => {
       if (this.isLoading && msg) {
+        if (msg !== 'Preparing images...' && this.uploadProgress < 99) {
+          this.uploadProgress = 99;
+        }
         this.uploadProgressLabel = msg;
         if (msg.includes('retrying') || msg.includes('Switching') || msg.includes('backup') || msg.includes('demand')) {
           this.scanPhases[this.scanCurrentPhaseIndex].desc = msg;

@@ -144,7 +144,7 @@ exports.scanImage = async (req, res) => {
     activeScanSessions.set(scanSessionId, {
       status: 'analyzing',
       message: 'Analyzing answer sheet with AI Vision...',
-      model: 'gemini-4-hydrogen',
+      model: geminiService.PRIMARY_MODEL,
       retryCount: 0,
       totalRetries: 0,
       expiresAt: Date.now() + SESSION_TTL_MS
@@ -182,7 +182,7 @@ CRITICAL SECURITY CHECK:
 3. Identify the Exam / Quiz Title printed at the top of page 1 (for example, "Quiz #1: Cells"). Return it in "examTitle". If blank or not found, return null.
 4. If there is a name field (handwritten or printed) on page 1, identify the student's full name. If it is blank, return null or "".
 5. For multiple-choice and true/false questions, read the shaded bubbles. Pay attention to the letters printed inside the bubbles (A, B, C, D, E, or T, F). Record the exact letter that is shaded.
-   - STRICT BLANK HANDLING: If a question bubble is NOT shaded or filled, it is completely BLANK. You MUST return its value as null. Do NOT guess, hallucinate, or infer any answer.
+   - STRICT BLANK HANDLING: If NO bubble in a question row is filled/shaded solid dark (all option letters remain visible inside empty circles), it is completely BLANK. You MUST return its value as JSON null. Do NOT guess, hallucinate, or infer any answer.
    - MULTIPLE SHADES: If you detect MORE THAN ONE shaded bubble for a single question (e.g., both A and B are shaded), return ALL shaded letters separated by a comma in alphabetical order (e.g., "A, B" or "A, C"). Do NOT guess or hallucinate unshaded bubbles.
 6. For identification or enumeration questions, read the handwritten text written on the lines next to the item numbers.
    - STRICT BLANK HANDLING: If a line has no handwriting on it, it is completely BLANK. You MUST return its value as null or "". Do NOT guess, hallucinate, or infer any answer.
@@ -227,7 +227,7 @@ Look carefully at the provided student answer sheet image.
 2. Identify the Exam / Quiz Title printed at the top of the answer sheet (for example, "Quiz #1: Cells"). Return it in "examTitle". If blank or not found, return null.
 3. If there is a name field (handwritten or printed), identify the student's full name. If it is blank, return null or "".
 4. For multiple-choice and true/false questions, read the shaded bubbles. Pay attention to the letters printed inside the bubbles (A, B, C, D, E, or T, F). Record the exact letter that is shaded.
-   - STRICT BLANK HANDLING: If a question bubble is NOT shaded or filled, it is completely BLANK. You MUST return its value as null. Do NOT guess, hallucinate, or infer any answer.
+   - STRICT BLANK HANDLING: If NO bubble in a question row is filled/shaded solid dark (all option letters remain visible inside empty circles), it is completely BLANK. You MUST return its value as JSON null. Do NOT guess, hallucinate, or infer any answer.
    - MULTIPLE SHADES: If you detect MORE THAN ONE shaded bubble for a single question (e.g., both A and B are shaded), return ALL shaded letters separated by a comma in alphabetical order (e.g., "A, B" or "A, C"). Do NOT guess or hallucinate unshaded bubbles.
 5. For identification or enumeration questions, read the handwritten text written on the lines next to the item numbers.
    - STRICT BLANK HANDLING: If a line has no handwriting on it, it is completely BLANK. You MUST return its value as null or "". Do NOT guess, hallucinate, or infer any answer.
@@ -265,7 +265,7 @@ Do not include any markdown code blocks (like \`\`\`json) or any conversational 
 
     let responseText;
     let geminiResult;
-    const geminiTimeoutMs = Number(process.env.GEMINI_TIMEOUT_MS || 45000);
+    const geminiTimeoutMs = process.env.GEMINI_TIMEOUT_MS ? Number(process.env.GEMINI_TIMEOUT_MS) : undefined;
 
     geminiResult = await geminiService.generateContentWithFallback({
       prompt,
@@ -298,6 +298,29 @@ Do not include any markdown code blocks (like \`\`\`json) or any conversational 
         message: 'Failed to parse OMR results',
         rawText: responseText
       });
+    }
+
+    // Normalize literal "null"/"NULL" strings into actual null values so blank items stay cleanly blank
+    const normalizeBlank = (val) => {
+      if (val === null || val === undefined) return null;
+      if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (!trimmed || trimmed.toLowerCase() === 'null' || trimmed.toLowerCase() === 'blank' || trimmed.toLowerCase() === 'none') {
+          return null;
+        }
+        return trimmed;
+      }
+      return val;
+    };
+
+    if (parsedJson && typeof parsedJson === 'object') {
+      parsedJson.studentId = normalizeBlank(parsedJson.studentId);
+      parsedJson.examTitle = normalizeBlank(parsedJson.examTitle);
+      if (parsedJson.answers && typeof parsedJson.answers === 'object') {
+        for (const key of Object.keys(parsedJson.answers)) {
+          parsedJson.answers[key] = normalizeBlank(parsedJson.answers[key]);
+        }
+      }
     }
 
     const imageUrls = encodedPages.map(page => `data:${page.mimeType || 'image/jpeg'};base64,${page.base64Data}`);
@@ -362,7 +385,7 @@ exports.getScanSessionStatus = async (req, res) => {
       sessionId,
       status: 'idle',
       message: 'Ready',
-      model: 'gemini-4-hydrogen',
+      model: geminiService.PRIMARY_MODEL,
       retryCount: 0,
       totalRetries: 0
     });

@@ -18,7 +18,7 @@ export class ScanService {
 
   // Dynamic telemetry and loading feedback state
   public scanStatusMessage = new BehaviorSubject<string>('Preparing images...');
-  public scanActiveModel = new BehaviorSubject<string>('gemini-4-hydrogen');
+  public scanActiveModel = new BehaviorSubject<string>('gemini-4-helium');
   public isRetryingOrFallback = new BehaviorSubject<boolean>(false);
   public lastScanTelemetry = new BehaviorSubject<any>(null);
 
@@ -158,7 +158,7 @@ export class ScanService {
     };
 
     this.scanStatusMessage.next('Preparing images...');
-    this.scanActiveModel.next('gemini-4-hydrogen');
+    this.scanActiveModel.next('gemini-4-helium');
     this.isRetryingOrFallback.next(false);
 
     return from(this.prepareFilesForUpload(files)).pipe(

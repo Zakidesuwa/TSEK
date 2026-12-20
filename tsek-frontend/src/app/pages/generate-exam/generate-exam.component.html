@@ -406,23 +406,6 @@
             }
 
             <div style="display: flex; gap: 12px; margin-top: 16px;">
-              <button type="button" class="btn-outline generate-btn" (click)="jsonKeyInput.click()" style="flex: 1; background: white;">
-                <span class="material-icons-outlined btn-icon">upload_file</span>
-                IMPORT JSON KEY
-              </button>
-              <button type="button" class="btn-outline generate-btn" 
-                      (click)="isScanningMasterKey ? reopenScanModal() : (scanReady ? applyScannedAnswers() : openMasterKeySourceModal())" 
-                      style="flex: 1; background: white;"
-                      [class.scan-active-btn]="isScanningMasterKey"
-                      [class.scan-ready-btn]="scanReady">
-                <span class="material-icons-outlined btn-icon" [class.spin-animation]="isScanningMasterKey" [style.color]="scanReady ? 'var(--color-primary)' : ''">
-                  {{ scanReady ? 'check_circle' : (isScanningMasterKey ? 'autorenew' : 'document_scanner') }}
-                </span>
-                {{ scanReady ? 'POPULATE ANSWERS' : (isScanningMasterKey ? 'VIEW SCANNING...' : 'SCAN MASTER KEY') }}
-              </button>
-            </div>
-
-            <div style="display: flex; gap: 12px; margin-top: 16px;">
               <button class="btn-outline generate-btn" (click)="openPrintPreview()" style="flex: 1;">
                 <span class="material-icons-outlined btn-icon">visibility</span>
                 PREVIEW LAYOUT
@@ -436,46 +419,54 @@
         } @else {
           <!-- Structure Defined by Scanned Master Key -->
           <div class="card master-key-structure-card" style="border: 1.5px solid #2e7d32; background: linear-gradient(180deg, #f9fdf8 0%, #ffffff 100%);">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
               <div style="display: flex; align-items: center; gap: 8px;">
                 <span class="material-icons-outlined" style="color: #2e7d32; font-size: 22px;">verified</span>
-                <h2 class="card-section-title" style="margin: 0; color: #1b5e20;">STRUCTURE DEFINED BY MASTER KEY</h2>
+                <h2 class="card-section-title" style="margin: 0; color: #1b5e20;">SCANNED MASTER KEY DETAILS</h2>
               </div>
               <span style="font-size: 11px; font-weight: 700; color: #2e7d32; background: #e8f5e9; padding: 4px 10px; border-radius: 12px; border: 1px solid #c8e6c9;">
-                SCANNED KEY ACTIVE
+                AUTO-CONFIGURED
               </span>
             </div>
 
             <p style="font-size: 13px; color: #4b6354; margin: 0 0 16px 0; line-height: 1.5;">
-              The exam structure and item counts were automatically configured from your scanned master key. Manual structure controls are hidden.
+              Your exam structure and answers were auto-detected from the master key. Customize the title, classes, or point weights, and verify the scanned values below before finalizing.
             </p>
 
-            <div class="scanned-sections-summary" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px;">
+            <div class="scanned-values-preview">
               @for (s of enabledSections; track s.key) {
-                <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: #f1f8f0; border-radius: 8px; border: 1px solid #d0e7ce;">
-                  <div style="display: flex; align-items: center; gap: 8px;">
-                    <span class="material-icons-outlined" style="font-size: 18px; color: #2e7d32;">check_circle</span>
-                    <span style="font-size: 13px; font-weight: 600; color: #1b5e20;">{{ s.label }}</span>
+                <div class="scanned-preview-section">
+                  <div class="scanned-preview-header">
+                    <span class="scanned-preview-title">
+                      <span class="material-icons-outlined">check_circle</span>
+                      {{ s.label }}
+                    </span>
+                    <span class="scanned-preview-count">{{ s.selected }} {{ s.selected === 1 ? 'item' : 'items' }}</span>
                   </div>
-                  <div style="display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 13px; font-weight: 700; color: #2e7d32;">{{ s.selected }} {{ s.selected === 1 ? 'item' : 'items' }}</span>
+                  <div class="scanned-preview-chips">
+                    @for (entry of getScannedSectionPreview(s.key); track entry.itemNumber) {
+                      <span class="scanned-chip" [class.blank]="entry.isBlank">
+                        <span class="chip-num">{{ entry.itemNumber }}.</span>
+                        <span class="chip-val">{{ entry.value }}</span>
+                      </span>
+                    }
                   </div>
                 </div>
               }
             </div>
 
-            <div style="display: flex; gap: 12px; margin-top: 16px;">
+            <div style="display: flex; gap: 12px; margin-top: 16px; flex-wrap: wrap;">
               <button type="button" class="btn-outline generate-btn" (click)="openMasterKeySourceModal()" style="flex: 1; background: white;">
                 <span class="material-icons-outlined btn-icon">document_scanner</span>
                 RE-SCAN KEY
               </button>
               <button type="button" class="btn-outline generate-btn" (click)="resetMasterKeyStructure()" style="flex: 1; border-color: #d32f2f; color: #d32f2f; background: white;">
                 <span class="material-icons-outlined btn-icon" style="color: #d32f2f;">refresh</span>
-                RESET STRUCTURE
+                EDIT MANUALLY
               </button>
               <button class="btn-primary generate-btn" (click)="proceedToAnswerKey()" style="flex: 2;">
                 <span class="material-icons-outlined btn-icon">arrow_forward</span>
-                REVIEW POPULATED ANSWER KEY
+                REVIEW &amp; EDIT ANSWER KEY
               </button>
             </div>
           </div>
@@ -1075,6 +1066,7 @@
   <!-- ===== SCAN SOURCE SELECTOR MODAL ===== -->
   <input type="file" accept="image/*" capture="environment" #masterKeyCameraInput class="hidden-input" (change)="onMasterKeyFilesSelected($event)" style="display: none;">
   <input type="file" accept="image/*" multiple #masterKeyGalleryInput class="hidden-input" (change)="onMasterKeyFilesSelected($event)" style="display: none;">
+  <input type="file" accept=".json" #modalJsonKeyInput class="hidden-input" (change)="importJsonKey($event)" style="display: none;">
   @if (showScanSourceModal) {
   <div class="scan-source-overlay" @modalFadeAnim (click)="closeScanSourceModal()">
     <div class="scan-source-modal" @modalScaleAnim (click)="$event.stopPropagation()">
@@ -1084,7 +1076,7 @@
         </div>
         <div class="scan-source-title-group">
           <h2 class="scan-source-title">Scan Master Key</h2>
-          <p class="scan-source-subtitle">Choose how you want to capture or upload the master answer sheet</p>
+          <p class="scan-source-subtitle">Choose how you want to capture, upload, or import your master key</p>
         </div>
         <button class="scan-source-close-btn" (click)="closeScanSourceModal()" title="Close">
           <span class="material-icons-outlined">close</span>
@@ -1111,7 +1103,19 @@
           </div>
           <div class="option-info">
             <span class="option-title">Gallery / Files</span>
-            <span class="option-desc">Choose existing photo(s) or files from device</span>
+            <span class="option-desc">Choose existing photo(s) from your device</span>
+          </div>
+          <span class="material-icons-outlined option-arrow">arrow_forward</span>
+        </button>
+
+        <!-- Import JSON Key Option -->
+        <button class="scan-option-card" (click)="chooseJsonImport(modalJsonKeyInput)" type="button">
+          <div class="option-icon-circle json-circle">
+            <span class="material-icons-outlined">upload_file</span>
+          </div>
+          <div class="option-info">
+            <span class="option-title">Import JSON Key</span>
+            <span class="option-desc">Upload a saved JSON answer key file</span>
           </div>
           <span class="material-icons-outlined option-arrow">arrow_forward</span>
         </button>
