@@ -2,16 +2,30 @@
   <!-- Page Header -->
   <div class="page-header-row">
     <div class="page-header">
-      <h1 class="page-title">Generate Answer Sheet</h1>
-      <p class="page-subtitle">
+      <div class="header-title-group">
         @if (currentStep === 'configure') {
-          Configure your exam layout.
+          <button type="button" class="btn-back-mode" (click)="goBackToChooser()" title="Back to creation mode selection">
+            <span class="material-icons-outlined">arrow_back</span>
+            <span>Change Mode</span>
+          </button>
+        }
+        <h1 class="page-title">Generate Answer Sheet</h1>
+      </div>
+      <p class="page-subtitle">
+        @if (currentStep === 'choose') {
+          Choose how you want to create your exam and answer key.
+        } @else if (currentStep === 'configure') {
+          @if (usedMasterKey) {
+            Confirm your scanned exam details and point weights.
+          } @else {
+            Configure your exam layout and point weights.
+          }
         } @else {
-          Set the correct answers for each section.
+          Review and set the correct answers for each section.
         }
       </p>
     </div>
-    @if (hasDraft && draftStatusText) {
+    @if (currentStep !== 'choose' && hasDraft && draftStatusText) {
       <div class="header-draft-info">
         <span class="draft-pill" [class.saving]="isDraftSaving">
           <span class="material-icons-outlined draft-pill-icon">{{ isDraftSaving ? 'sync' : 'cloud_done' }}</span>
@@ -26,7 +40,7 @@
   </div>
 
   <!-- Draft Restored Banner -->
-  @if (hasRestoredDraft) {
+  @if (currentStep !== 'choose' && hasRestoredDraft) {
     <div class="draft-banner">
       <div class="draft-banner-content">
         <span class="material-icons-outlined draft-banner-icon">restore</span>
@@ -85,6 +99,103 @@
           }
           <div class="skeleton skeleton-title" style="width: 100%; height: 60px; margin-top: 20px;"></div>
         </div>
+      </div>
+    </div>
+  } @else if (currentStep === 'choose') {
+    <!-- ============================
+         STEP 0 — Mode Selection
+         ============================ -->
+    <div class="mode-chooser-wrapper" @fadeSlide>
+      @if (savedDraftPreview) {
+        <div class="chooser-draft-banner">
+          <div class="chooser-draft-info">
+            <span class="material-icons-outlined chooser-draft-icon">history</span>
+            <div>
+              <strong>Unfinished draft available: {{ savedDraftPreview.title }}</strong>
+              <span>Saved {{ savedDraftPreview.savedAt }} • Step: {{ savedDraftPreview.step }}{{ savedDraftPreview.usedMasterKey ? ' (Master Key)' : '' }}</span>
+            </div>
+          </div>
+          <div class="chooser-draft-actions">
+            <button type="button" class="btn-banner-continue" (click)="resumeSavedDraft()">Resume Draft</button>
+            <button type="button" class="btn-banner-discard" (click)="discardSavedDraftFromChooser()">Discard</button>
+          </div>
+        </div>
+      }
+
+      <div class="mode-chooser-grid">
+        <!-- Option 1: Create Exam Manually -->
+        <button type="button" class="mode-card" (click)="chooseManualCreation()">
+          <div class="mode-card-top">
+            <div class="mode-icon-circle manual">
+              <span class="material-icons-outlined">edit_note</span>
+            </div>
+            <span class="mode-badge neutral">FULL CONTROL</span>
+          </div>
+
+          <h2 class="mode-card-title">Create Exam Manually</h2>
+          <p class="mode-card-desc">
+            Build your exam layout from scratch. Configure question types, item counts, point weights, and enter the answer key step by step.
+          </p>
+
+          <div class="mode-feature-list">
+            <span class="mode-feature-chip">
+              <span class="material-icons-outlined">tune</span>
+              Custom Sections
+            </span>
+            <span class="mode-feature-chip">
+              <span class="material-icons-outlined">scale</span>
+              Point Weights
+            </span>
+            <span class="mode-feature-chip">
+              <span class="material-icons-outlined">print</span>
+              Printable OMR Sheet
+            </span>
+          </div>
+
+          <div class="mode-card-footer">
+            <span class="mode-cta">Start Manual Setup</span>
+            <span class="material-icons-outlined mode-arrow">arrow_forward</span>
+          </div>
+        </button>
+
+        <!-- Option 2: Scan Master Key -->
+        <button type="button" class="mode-card mode-card-featured" (click)="chooseMasterKeyScan()">
+          <div class="mode-card-top">
+            <div class="mode-icon-circle ai">
+              <span class="material-icons-outlined" [class.spin-animation]="isScanningMasterKey">
+                {{ scanReady ? 'check_circle' : (isScanningMasterKey ? 'autorenew' : 'document_scanner') }}
+              </span>
+            </div>
+            <span class="mode-badge featured">AI AUTO-FILL</span>
+          </div>
+
+          <h2 class="mode-card-title">Scan Master Key</h2>
+          <p class="mode-card-desc">
+            Upload or photograph an already-filled answer sheet. AI automatically detects the exam title, sections, item counts, and populates every answer.
+          </p>
+
+          <div class="mode-feature-list">
+            <span class="mode-feature-chip">
+              <span class="material-icons-outlined">auto_awesome</span>
+              Auto-Detect Layout
+            </span>
+            <span class="mode-feature-chip">
+              <span class="material-icons-outlined">draw</span>
+              OMR &amp; Handwriting
+            </span>
+            <span class="mode-feature-chip">
+              <span class="material-icons-outlined">bolt</span>
+              Instant Answer Key
+            </span>
+          </div>
+
+          <div class="mode-card-footer featured">
+            <span class="mode-cta">
+              {{ scanReady ? 'Apply Scanned Master Key' : (isScanningMasterKey ? 'View Scanning Progress...' : 'Scan Master Key') }}
+            </span>
+            <span class="material-icons-outlined mode-arrow">arrow_forward</span>
+          </div>
+        </button>
       </div>
     </div>
   } @else if (currentStep === 'configure') {
@@ -364,7 +475,7 @@
               </button>
               <button class="btn-primary generate-btn" (click)="proceedToAnswerKey()" style="flex: 2;">
                 <span class="material-icons-outlined btn-icon">arrow_forward</span>
-                PROCEED TO ANSWER KEY
+                REVIEW POPULATED ANSWER KEY
               </button>
             </div>
           </div>

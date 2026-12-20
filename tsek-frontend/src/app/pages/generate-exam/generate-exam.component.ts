@@ -100,7 +100,9 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
   /* ============================
      STEP MANAGEMENT & MODALS
      ============================ */
-  currentStep: 'configure' | 'answerKey' = 'configure';
+  currentStep: 'choose' | 'configure' | 'answerKey' = 'choose';
+  savedDraftPreview: { title: string; savedAt: string; step: string; usedMasterKey: boolean } | null = null;
+  private scanInitiatedFromChooser = false;
 
   showModal = false;
   showAnswerSheetPreview = false;
@@ -201,7 +203,8 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
       this.draftStatusText = '';
 
       // Full reset of the form and state
-      this.currentStep = 'configure';
+      this.currentStep = 'choose';
+      this.savedDraftPreview = null;
       this.examTitle = '';
       this.paperSize = 'A4';
       this.examDate = new Date().toISOString().substring(0, 10);
@@ -270,13 +273,13 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
         }
         this.isLoading = false;
         this.cdr.detectChanges();
-        // Try loading an imported exam draft (if user clicked Edit as New) or auto-saved draft
+        // Try loading an imported exam draft (if user clicked Edit as New)
         const importedLoaded = this.loadImportedDraft();
         if (!importedLoaded) {
-          this.loadAutoSavedDraft();
+          this.checkSavedDraftPreview();
         }
         
-        // Trigger the tour check
+        // Trigger the tour check if already on configure
         setTimeout(() => this.checkAndRunTour(), 400);
       },
       error: (err) => {
@@ -284,7 +287,7 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
         this.isLoading = false;
         const importedLoaded = this.loadImportedDraft();
         if (!importedLoaded) {
-          this.loadAutoSavedDraft();
+          this.checkSavedDraftPreview();
         }
       }
     });
@@ -361,7 +364,7 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
     }
     
     // If we land here and scan failed from a global click:
-    if (this.scanService.scanError.value && this.scanService.showGlobalWidget.value && this.currentStep === 'configure') {
+    if (this.scanService.scanError.value && this.scanService.showGlobalWidget.value && (this.currentStep === 'configure' || this.currentStep === 'choose')) {
        this.modalTitle = 'Scan Failed';
        this.modalMessage = this.scanService.scanError.value;
        this.modalType = 'error';
@@ -369,6 +372,73 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
        this.showModal = true;
        this.scanService.showGlobalWidget.next(false);
     }
+  }
+
+  /* ============================
+     STEP 0 — Mode Selection
+     ============================ */
+  chooseManualCreation(): void {
+    this.usedMasterKey = false;
+    this.scanInitiatedFromChooser = false;
+    this.formErrors = {};
+    this.currentStep = 'configure';
+    this.cdr.detectChanges();
+    setTimeout(() => this.checkAndRunTour(), 300);
+  }
+
+  chooseMasterKeyScan(): void {
+    this.scanInitiatedFromChooser = true;
+    if (this.isScanningMasterKey) {
+      this.reopenScanModal();
+    } else if (this.scanReady) {
+      this.applyScannedAnswers();
+    } else {
+      this.openMasterKeySourceModal();
+    }
+  }
+
+  goBackToChooser(): void {
+    this.formErrors = {};
+    this.currentStep = 'choose';
+    this.checkSavedDraftPreview();
+    this.cdr.detectChanges();
+  }
+
+  checkSavedDraftPreview(): void {
+    try {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (!raw) {
+        this.savedDraftPreview = null;
+        return;
+      }
+      const draft = JSON.parse(raw);
+      if (!draft || draft.currentStep === 'choose') {
+        this.savedDraftPreview = null;
+        return;
+      }
+      const savedAt = draft.timestamp
+        ? new Date(draft.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : 'Recently';
+      this.savedDraftPreview = {
+        title: (draft.examTitle && draft.examTitle.trim()) ? draft.examTitle.trim() : 'Untitled Exam Draft',
+        savedAt,
+        step: draft.currentStep === 'answerKey' ? 'Answer Key' : 'Configuration',
+        usedMasterKey: !!draft.usedMasterKey
+      };
+    } catch {
+      this.savedDraftPreview = null;
+    }
+  }
+
+  resumeSavedDraft(): void {
+    const loaded = this.loadAutoSavedDraft();
+    if (loaded) {
+      this.savedDraftPreview = null;
+    }
+  }
+
+  discardSavedDraftFromChooser(): void {
+    this.discardDraft();
   }
 
   ngOnDestroy() {
@@ -506,6 +576,9 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
   }
 
   autoSaveDraft(immediate: boolean = false): void {
+    if (this.currentStep === 'choose') {
+      return;
+    }
     if (immediate) {
       if (this.draftSaveTimeout) {
         clearTimeout(this.draftSaveTimeout);
@@ -527,6 +600,9 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
   }
 
   private executeSaveDraft(): void {
+    if (this.currentStep === 'choose') {
+      return;
+    }
     try {
       // Serialize answers sets to arrays
       const serializedAnswers: Record<string, Record<number, string[]>> = {};
@@ -660,11 +736,12 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
     this.clearDraftStorage();
     this.hasDraft = false;
     this.hasRestoredDraft = false;
+    this.savedDraftPreview = null;
     this.lastDraftSavedAt = null;
     this.draftStatusText = '';
 
     // Full reset of the form and state
-    this.currentStep = 'configure';
+    this.currentStep = 'choose';
     this.usedMasterKey = false;
     this.examTitle = '';
     this.paperSize = 'A4';
@@ -1789,6 +1866,8 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
       return;
     }
 
+    this.scanInitiatedFromChooser = this.currentStep === 'choose';
+
     if (this.scannedPreviewUrl) {
       URL.revokeObjectURL(this.scannedPreviewUrl);
     }
@@ -1865,10 +1944,83 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
         }
       }
 
+      // Auto-fill Exam Title from scanned sheet if user hasn't typed one yet
+      if ((!this.examTitle || this.examTitle.trim() === '') && scanResult?.examTitle) {
+        this.examTitle = String(scanResult.examTitle).trim();
+      }
+
+      // Default to first available class if none selected yet
+      if ((!this.selectedClassIds || this.selectedClassIds.length === 0) && this.classes.length > 0) {
+        this.selectedClassIds = [this.classes[0].id];
+      }
+
+      // Auto-detect 5 choices if 'E' is present in scanned MC answers
+      const hasChoiceE = Object.values(answers).some(val => {
+        const parts = String(val || '').toUpperCase().split(',').map(p => p.trim());
+        return parts.includes('E');
+      });
+      if (hasChoiceE && Number(this.numberOfChoices) < 5) {
+        this.numberOfChoices = 5;
+      }
+
+      // 1. Auto-configure sections & item counts from the scan
       this.autoconfigureFromMasterKey(scanResult || answers);
-      this.proceedToAnswerKey();
-      this.populateAnswersFromMasterKey(answers);
+
+      // 2. Build answerTabs and pre-populate all scanned answers immediately (without triggering validation errors)
+      this.answerTabs = this.sections
+        .filter(s => s.enabled)
+        .map(s => ({
+          key: s.key as QuestionType,
+          label: s.pointName,
+          icon: this.tabIconMap[s.key] || 'quiz',
+          itemCount: s.selected,
+          pointsPerItem: this.savedPoints[s.key] ?? s.defaultPoints,
+          options: this.getOptionsForKey(s.key)
+        }));
+
+      this.answers = {};
+      this.textAnswers = {};
+      for (const tab of this.answerTabs) {
+        this.answers[tab.key] = {};
+        this.textAnswers[tab.key] = {};
+        for (let i = 1; i <= tab.itemCount; i++) {
+          this.answers[tab.key][i] = new Set<string>();
+          this.textAnswers[tab.key][i] = '';
+        }
+      }
+
+      const populatedCount = this.populateAnswersFromMasterKey(answers, false);
       this.scanService.clearGlobalScanState();
+
+      const totalItems = this.enabledSections.reduce((sum, s) => sum + s.selected, 0);
+      const sectionCount = this.enabledSections.length;
+
+      // If initiated from the initial chooser screen (or missing title/classes),
+      // land on the streamlined Master Key confirmation view so user can confirm title, classes, and point weights first.
+      const cameFromChooser = this.scanInitiatedFromChooser || this.currentStep === 'choose';
+      this.scanInitiatedFromChooser = false;
+
+      if (cameFromChooser || !this.validateForm()) {
+        this.formErrors = {};
+        this.currentStep = 'configure';
+        this.autoSaveDraft(true);
+        this.modalTitle = 'Master Key Scanned!';
+        const titleLabel = this.examTitle ? `"${this.examTitle}"` : 'your exam';
+        this.modalMessage = `Detected ${titleLabel} with ${sectionCount} section${sectionCount === 1 ? '' : 's'} (${totalItems} items) and pre-filled ${populatedCount} answer${populatedCount === 1 ? '' : 's'}. Confirm your exam details and point weights below, then click "Review Populated Answer Key".`;
+        this.modalType = 'success';
+        this.showGeneratePdf = false;
+        this.showModal = true;
+      } else {
+        this.activeAnswerTab = this.answerTabs[0]?.key ?? 'multipleChoice';
+        this.currentStep = 'answerKey';
+        this.autoSaveDraft(true);
+        this.modalTitle = 'Scan Complete';
+        this.modalMessage = `Master Key imported (${populatedCount} answers populated). Please review the answers below.`;
+        this.modalType = 'success';
+        this.showGeneratePdf = false;
+        this.showModal = true;
+      }
+
       this.cdr.detectChanges();
     }
   }
@@ -1883,8 +2035,9 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
     this.scanService.clearGlobalScanState();
   }
   
-  populateAnswersFromMasterKey(scannedAnswers: any) {
+  populateAnswersFromMasterKey(scannedAnswers: any, showModal: boolean = true): number {
     let currentGlobalNum = 1;
+    let populatedCount = 0;
     const globalToLocalMap = new Map<number, {tabKey: string, localNum: number}>();
     
     for (const tab of this.answerTabs) {
@@ -1906,31 +2059,39 @@ export class GenerateExamComponent implements OnInit, OnDestroy {
       const { tabKey, localNum } = mapping;
       
       if (tabKey === 'identification' || tabKey === 'enumeration') {
-        this.textAnswers[tabKey][localNum] = String(scannedVal);
+        const cleanVal = String(scannedVal).trim();
+        this.textAnswers[tabKey][localNum] = cleanVal;
         this.answers[tabKey][localNum].clear();
-        if (String(scannedVal).trim()) {
+        if (cleanVal) {
           this.answers[tabKey][localNum].add('answered');
+          populatedCount++;
         }
       } else {
         this.answers[tabKey][localNum].clear();
         if (scannedVal && scannedVal !== 'INVALID_MULTIPLE') {
           const parts = Array.isArray(scannedVal) ? scannedVal : String(scannedVal).split(',');
+          let addedAny = false;
           for (const part of parts) {
             const valStr = String(part).toUpperCase().trim();
             if (valStr && valStr !== 'INVALID_MULTIPLE') {
               this.answers[tabKey][localNum].add(valStr);
+              addedAny = true;
             }
           }
+          if (addedAny) populatedCount++;
         }
       }
     }
     
-    this.modalTitle = 'Scan Complete';
-    this.modalMessage = 'Master Key has been imported successfully. Please review the populated answers.';
-    this.modalType = 'success';
-    this.showGeneratePdf = false;
-    this.showModal = true;
+    if (showModal) {
+      this.modalTitle = 'Scan Complete';
+      this.modalMessage = 'Master Key has been imported successfully. Please review the populated answers.';
+      this.modalType = 'success';
+      this.showGeneratePdf = false;
+      this.showModal = true;
+    }
     this.cdr.detectChanges();
+    return populatedCount;
   }
 
   printExam() {
