@@ -56,6 +56,11 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+// Lightweight ping endpoint (no DB query) to keep Render awake without consuming Neon compute hours
+app.get('/api/ping', (req, res) => {
+  res.status(200).json({ status: 'ok', uptime: Math.floor(process.uptime()) });
+});
+
 // Keep-alive endpoint for external cron jobs (e.g., cron-job.org)
 // Hits the database with a lightweight query to prevent Neon DB from sleeping
 app.get('/api/keep-alive', async (req, res) => {
